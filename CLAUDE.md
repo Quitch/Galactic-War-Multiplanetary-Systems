@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A **client mod** for Planetary Annihilation and Planetary Annihilation: TITANS that adds three tabs to the system-selection list: _Multiplanetary Systems_, _Multiplanetary Spawns_ (more than one starting planet) and _Single Planet Systems_. It ships **no maps of its own** — it classifies systems that the base game and whatever map packs you already have installed provide, and it does that by reading them at runtime rather than from a baked list.
 
-The entire mod is one shipped file — [build_map_list.js](ui/mods/com.pa.quitch.galactic-war-multiplanetary-systems/shared/build_map_list.js) — plus [modinfo.json](modinfo.json). There is no build step, no bundler and no CI; the game loads the JS directly at launch.
+The entire mod is one shipped file — [build_map_list.js](ui/mods/com.pa.quitch.galactic-war-multiplanetary-systems/shared/build_map_list.js) — plus [modinfo.json](modinfo.json). There is no build step and no bundler; the game loads the JS directly at launch.
 
 **One file is a constraint, not an accident — don't split it.** Shared Systems for Galactic War delivers this mod into `gw_start` by fetching each script in `scene_mod_list.load_planet` as text and injecting it as an inline `<script>` (see below). Three properties of that loop rule out a second file: only sources matching its `load_pas` regex are injected at all, so a helper file would simply never arrive; the fetches are issued in parallel and each injects in its own completion callback, so **injection order is nondeterministic**; and each part lands in its own `<script>` element, so declarations do not hoist between them. Surviving all three needs a namespace object plus a "run once every part has registered" latch in every file — about 30 lines of scaffolding to buy nothing. `load_planet` alone would be fine, because `loadMods` loads in listed order and synchronously; `gw_start` is what forbids it.
 
@@ -24,14 +24,19 @@ npm ci                  # install pinned tooling (once, or after deps change)
 npm run lint:js         # eslint .
 npm run format:check    # prettier --check .
 npm run format:write    # prettier --write .
-npm run verify          # lint:js + format:check
+npm test                # tests only
+npm run verify          # lint:js + format:check + tests with an 80% line floor
 ```
 
-There is no CI and no test suite, so `verify` is the whole automated gate.
+`.github/workflows/ci.yml` runs `npm run verify` on every push and pull request. It uploads no coverage, so SonarCloud shows none.
 
-Both are clean as of `ebdf10b`, so any error you see is yours. Note that the shipped file was written with `const` (`5b29b03`, "Implement use of const") and deliberately reverted to `var` in `af9475d` — Chrome 40's block scoping does not create the per-iteration binding ES2015 specifies, so a `const` in a loop head misbehaves. `es-x/no-block-scoped-variables` enforces this; don't "modernise" it back.
+Lint and Prettier are clean as of `ebdf10b`, so any error you see is yours. Note that the shipped file was written with `const` (`5b29b03`, "Implement use of const") and deliberately reverted to `var` in `af9475d` — Chrome 40's block scoping does not create the per-iteration binding ES2015 specifies, so a `const` in a loop head misbehaves. `es-x/no-block-scoped-variables` enforces this; don't "modernise" it back.
 
-Verification of behaviour is in-game only: enable the mod (plus at least one map pack), open skirmish system selection, and check the three tabs. For the Galactic War path you also need Shared Systems for Galactic War installed and a new war started.
+## Testing
+
+[scripts/lib/scene-loader.js](scripts/lib/scene-loader.js) runs `build_map_list.js` unchanged as a scene does: each test gets its own global scope, so the `planetarySystemTabsLoaded` guard behaves as in game, with lodash 3.9.3, knockout 3.5.1 (the versions PA ships), and a manual clock behind `setTimeout` that the test advances. Objects the script builds belong to that scope's realm: pass them through `plain()` before `assert.deepEqual`. [stock.js](scripts/lib/stock.js) ports what the script meets from the base game: jQuery 2.1.4's `Deferred`, `when`, and ajax, the Coherent promise behind `api.file`, `api.memory`, and `api.mods`, `localStorage`, `UberUtility.fixupPlanetConfig`, and `ko.extenders.memory`. [shared-systems.js](scripts/lib/shared-systems.js) ports the parts of System Sharing for Titans & Classic 2.0.9 and Shared Systems for Galactic War 1.3.0 that the script works with, and [scenes.js](scripts/lib/scenes.js) builds `load_planet` and `gw_start` from them. Each fake names the file and lines it copies, and none of them follows a game or dependency update on its own: re-check them against the new files when either changes.
+
+Check in game as well when a change touches how the tabs reach either dependency: enable the mod (plus at least one map pack), open skirmish system selection, and check the three tabs. For the Galactic War path you also need Shared Systems for Galactic War installed and a new war started.
 
 ## The Chrome 40 constraint
 
@@ -52,7 +57,7 @@ The `eslint-plugin-lodash` `v3` rules apply to shipped code only, because `_` is
 
 **The guard is claimed _after_ the `typeof cShareSystems === "undefined"` bail, and that order is itself load-bearing.** Whichever pass first finds `cShareSystems` does the work, and the other stops at the guard. On build 124739 that is the mod's own registration: Shared Systems for Galactic War shadows `template-loader.js`, which requires `map_packs.js`, where `cShareSystems` is created, and stock `gw_start.js` needs the template loader before its factory calls `loadMods`. `c652f01` saw the reverse, with pass one bailing and only the injection working, and why is not known. So neither pass may assume it is the one that runs. Claim the guard above the bail and a pass that cannot work blocks the one that can: Galactic War goes dark, silently. That was shipped once and fixed in `c652f01`.
 
-**Nothing the setup does synchronously may depend on `gw_shared_systems/gw_start.js` having run.** That scene script creates `model.systemSources`, and Community Mods runs equal-priority mods in install order, so the pass that does the work can run before it. Gating `setUpGalacticWarDefaults` on `model.systemSources` dropped the PA systems for anyone who installed this mod first (#11). It now needs only `requireGW` and `UberUtility`, and `model.systemSources()` is read only when `loadPack` runs, after Shared Systems has built its options. A `-dev` folder copy always loads after the zips of the same priority, so it cannot show the mod-first order on its own; give the test copy `"priority": 99` (still after the cShareSystems zip, now before Shared Systems' 100) to reproduce it, and never commit that edit.
+**Nothing the setup does synchronously may depend on `gw_shared_systems/gw_start.js` having run.** That scene script creates `model.systemSources`, and Community Mods runs equal-priority mods in install order, so the pass that does the work can run before it. Gating `setUpGalacticWarDefaults` on `model.systemSources` dropped the PA systems for anyone who installed this mod first (#11). It now needs only `requireGW` and `UberUtility`, and `model.systemSources()` is read only when `loadPack` runs, after Shared Systems has built its options. A `-dev` folder copy always loads after the zips of the same priority, so it cannot show the mod-first order on its own; give the test copy `"priority": 99` (still after the cShareSystems zip, now before Shared Systems' 100) to reproduce it, and never commit that edit. `test/gw_start.test.js` runs both orders.
 
 Keep the `scenes.gw_start` registration. On the current build it is the pass that works, and the injection is the fallback.
 
