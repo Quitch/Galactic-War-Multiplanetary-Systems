@@ -168,12 +168,14 @@ function sharedSystemsForGalacticWar(ctx, settings) {
         requested[arrayItem] = true;
         counter++;
         fileName = fileArray[arrayItem];
-        $.ajax({ url: fileName, dataType: "json", timeout: 15000 }).then(
-          (data) => {
+        // done/fail act as jQuery 2.1.4's then(ok, fail) does here, whose
+        // derived promise nothing reads.
+        $.ajax({ url: fileName, dataType: "json", timeout: 15000 })
+          .done((data) => {
             systems.push(data);
             done();
-          },
-          (xhr) => {
+          })
+          .fail((xhr) => {
             if (xhr.status == 404) {
               $.ajax({
                 url: fileName.toLowerCase(),
@@ -187,8 +189,7 @@ function sharedSystemsForGalacticWar(ctx, settings) {
             } else {
               done();
             }
-          }
-        );
+          });
       }
     };
 
@@ -269,9 +270,11 @@ function sharedSystemsForGalacticWar(ctx, settings) {
         url: DEFAULT_SYSTEMS_URL,
         dataType: "json",
         timeout: 15000,
-      }).then(haveSystems, () => {
-        premadeLoaded.reject();
-      });
+      })
+        .done(haveSystems)
+        .fail(() => {
+          premadeLoaded.reject();
+        });
     });
     return premadeLoaded;
   };

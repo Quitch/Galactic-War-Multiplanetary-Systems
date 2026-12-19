@@ -38,7 +38,10 @@ function Callbacks(flags) {
     firingStart = 0;
     firingLength = list.length;
     firing = true;
-    for (; list && firingIndex < firingLength; firingIndex++) {
+    for (; firingIndex < firingLength; firingIndex++) {
+      if (!list) {
+        break;
+      }
       list[firingIndex].apply(data[0], data[1]);
     }
     firing = false;
@@ -106,9 +109,19 @@ function Callbacks(flags) {
 
 function Deferred(func) {
   const tuples = [
-    ["resolve", "done", Callbacks("once memory"), "resolved"],
-    ["reject", "fail", Callbacks("once memory"), "rejected"],
-    ["notify", "progress", Callbacks("memory")],
+    {
+      action: "resolve",
+      add: "done",
+      list: Callbacks("once memory"),
+      state: "resolved",
+    },
+    {
+      action: "reject",
+      add: "fail",
+      list: Callbacks("once memory"),
+      state: "rejected",
+    },
+    { action: "notify", add: "progress", list: Callbacks("memory") },
   ];
   let state = "pending";
   const deferred = {};
@@ -125,7 +138,7 @@ function Deferred(func) {
       return Deferred((newDefer) => {
         tuples.forEach((tuple, i) => {
           const fn = typeof fns[i] === "function" && fns[i];
-          deferred[tuple[1]](function () {
+          deferred[tuple.add](function () {
             const returned = fn && fn.apply(this, arguments);
             if (returned && typeof returned.promise === "function") {
               returned
@@ -134,7 +147,7 @@ function Deferred(func) {
                 .fail(newDefer.reject)
                 .progress(newDefer.notify);
             } else {
-              newDefer[tuple[0] + "With"](
+              newDefer[tuple.action + "With"](
                 this === promise ? newDefer.promise() : this,
                 fn ? [returned] : arguments
               );
@@ -151,26 +164,26 @@ function Deferred(func) {
   promise.pipe = promise.then;
 
   tuples.forEach((tuple, i) => {
-    const list = tuple[2];
-    const stateString = tuple[3];
-    promise[tuple[1]] = list.add;
+    const list = tuple.list;
+    const stateString = tuple.state;
+    promise[tuple.add] = list.add;
     if (stateString) {
       list.add(
         () => {
           state = stateString;
         },
-        tuples[i ^ 1][2].disable,
-        tuples[2][2].lock
+        tuples[i ^ 1].list.disable,
+        tuples[2].list.lock
       );
     }
-    deferred[tuple[0]] = function () {
-      deferred[tuple[0] + "With"](
+    deferred[tuple.action] = function () {
+      deferred[tuple.action + "With"](
         this === deferred ? promise : this,
         arguments
       );
       return this;
     };
-    deferred[tuple[0] + "With"] = list.fireWith;
+    deferred[tuple.action + "With"] = list.fireWith;
   });
 
   promise.promise(deferred);
@@ -330,10 +343,12 @@ function Emitter() {
 }
 
 Emitter.prototype.on = function (name, code, context) {
-  (this.events[name] = this.events[name] || []).push({
-    code: code,
-    context: context || this,
-  });
+  let handlers = this.events[name];
+  if (handlers === undefined) {
+    handlers = [];
+    this.events[name] = handlers;
+  }
+  handlers.push({ code: code, context: context || this });
 };
 
 Emitter.prototype.trigger = function (name, result) {
@@ -348,106 +363,99 @@ Emitter.prototype.merge = function (emitter) {
   });
 };
 
-function coherent(clock) {
-  function CoherentPromise() {
-    this.emitter = new Emitter();
-    this.state = "pending";
-    this.result = null;
-  }
-
-  CoherentPromise.prototype.resolve = function (result) {
-    this.state = "fulfilled";
-    this.result = result;
-    this.emitter.trigger("fulfilled", result);
-  };
-
-  CoherentPromise.prototype.reject = function (result) {
-    this.state = "broken";
-    this.result = result;
-    this.emitter.trigger("broken", result);
-  };
-
-  CoherentPromise.prototype.success = function (code, context) {
-    if (this.state !== "fulfilled") {
-      this.emitter.on("fulfilled", code, context);
-    } else {
-      clock.setTimeout(() => code.call(context || this, this.result));
-    }
-    return this;
-  };
-
-  CoherentPromise.prototype.otherwise = function (code, context) {
-    if (this.state !== "broken") {
-      this.emitter.on("broken", code, context);
-    } else {
-      clock.setTimeout(() => code.call(context || this, this.result));
-    }
-    return this;
-  };
-
-  CoherentPromise.prototype.always = function (code, context) {
-    this.success(code, context);
-    this.otherwise(code, context);
-    return this;
-  };
-
-  CoherentPromise.prototype.merge = function (other) {
-    if (this.state === "pending") {
-      this.emitter.merge(other.emitter);
-    } else {
-      (other.emitter.events[this.state] || []).forEach((handler) => {
-        handler.code.call(handler.context, this.result);
-      });
-    }
-  };
-
-  CoherentPromise.prototype.makeChain = function (code, promise, ok) {
-    return function (result) {
-      try {
-        const handlerResult = code.call(this, result);
-        if (handlerResult instanceof CoherentPromise) {
-          handlerResult.merge(promise);
-        } else if (this.state === ok) {
-          promise.resolve(handlerResult);
-        } else {
-          promise.reject(handlerResult);
-        }
-      } catch (error) {
-        promise.reject(error);
-      }
-    };
-  };
-
-  CoherentPromise.prototype.then = function (callback, errback) {
-    const promise = new CoherentPromise();
-    const passOn = () => this;
-    this.success(
-      this.makeChain(callback || passOn, promise, "fulfilled"),
-      this
-    );
-    this.otherwise(this.makeChain(errback || passOn, promise, "broken"), this);
-    return promise;
-  };
-
-  return CoherentPromise;
+function CoherentPromise(clock) {
+  this.clock = clock;
+  this.emitter = new Emitter();
+  this.state = "pending";
+  this.result = null;
 }
+
+CoherentPromise.prototype.resolve = function (result) {
+  this.state = "fulfilled";
+  this.result = result;
+  this.emitter.trigger("fulfilled", result);
+};
+
+CoherentPromise.prototype.reject = function (result) {
+  this.state = "broken";
+  this.result = result;
+  this.emitter.trigger("broken", result);
+};
+
+CoherentPromise.prototype.success = function (code, context) {
+  if (this.state !== "fulfilled") {
+    this.emitter.on("fulfilled", code, context);
+  } else {
+    this.clock.setTimeout(() => code.call(context || this, this.result));
+  }
+  return this;
+};
+
+CoherentPromise.prototype.otherwise = function (code, context) {
+  if (this.state !== "broken") {
+    this.emitter.on("broken", code, context);
+  } else {
+    this.clock.setTimeout(() => code.call(context || this, this.result));
+  }
+  return this;
+};
+
+CoherentPromise.prototype.always = function (code, context) {
+  this.success(code, context);
+  this.otherwise(code, context);
+  return this;
+};
+
+CoherentPromise.prototype.merge = function (other) {
+  if (this.state === "pending") {
+    this.emitter.merge(other.emitter);
+  } else {
+    (other.emitter.events[this.state] || []).forEach((handler) => {
+      handler.code.call(handler.context, this.result);
+    });
+  }
+};
+
+CoherentPromise.prototype.makeChain = function (code, promise, ok) {
+  return function (result) {
+    try {
+      const handlerResult = code.call(this, result);
+      if (handlerResult instanceof CoherentPromise) {
+        handlerResult.merge(promise);
+      } else if (this.state === ok) {
+        promise.resolve(handlerResult);
+      } else {
+        promise.reject(handlerResult);
+      }
+    } catch (error) {
+      promise.reject(error);
+    }
+  };
+};
+
+CoherentPromise.prototype.then = function (callback, errback) {
+  const promise = new CoherentPromise(this.clock);
+  const passOn = () => this;
+  this.success(this.makeChain(callback || passOn, promise, "fulfilled"), this);
+  this.otherwise(this.makeChain(errback || passOn, promise, "broken"), this);
+  return promise;
+};
 
 const NEVER = Symbol("never answers");
 
 // engine.call (coherent.js:448-459) answered on the clock by a handler per call
 // name. A handler's throw rejects the call; NEVER leaves it pending.
 function fakeEngine(clock) {
-  const CoherentPromise = coherent(clock);
   const handlers = {};
   const calls = [];
   return {
     NEVER: NEVER,
     calls: calls,
     handlers: handlers,
-    createDeferred: () => new CoherentPromise(),
+    createDeferred: () => new CoherentPromise(clock),
     call: (name, ...args) => {
       calls.push(name);
-      const deferred = new CoherentPromise();
+      const deferred = new CoherentPromise(clock);
       clock.setTimeout(() => {
         let result;
         try {
@@ -557,9 +565,7 @@ function fakeStorage(items) {
 
 // uber_utility.js:207-228
 function fixupPlanetConfig(system) {
-  const planets = system.planets || [];
-  for (let p = 0; p < planets.length; ++p) {
-    const planet = planets[p];
+  for (const planet of Array.from(system.planets || [])) {
     if (Object.prototype.hasOwnProperty.call(planet, "position_x")) {
       planet.position = [planet.position_x, planet.position_y];
       delete planet.position_x;
