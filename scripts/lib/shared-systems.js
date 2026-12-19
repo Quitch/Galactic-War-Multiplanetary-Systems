@@ -4,6 +4,8 @@
 // ported from their Community Mods releases: System Sharing for Titans &
 // Classic 2.0.9 (com.pa.conundrum.cShareSystems) in load_planet, and Shared
 // Systems for Galactic War 1.3.0 (com.wondible.pa.gw_shared_systems) in gw_start.
+// Changed from Shared Systems' Apache-2.0 files: cut down and rewritten for
+// Node.js. Terms and sources for both mods are in THIRD-PARTY-NOTICES.md.
 
 const { couiToFsPath, runSource } = require("./scene-loader.js");
 

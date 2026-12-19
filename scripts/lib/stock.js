@@ -13,9 +13,9 @@ const { REPO_ROOT, couiToFsPath } = require("./scene-loader.js");
 const REQUEST_MS = 1;
 const ENGINE_MS = 1;
 
-// Ported from jQuery v2.1.4 (c) jQuery Foundation, MIT licence:
-// thirdparty/jquery-2.1.4.js:3066-3378. Callbacks fire synchronously and a
-// throw abandons the rest of the list.
+// Ported from jQuery v2.1.4 (c) jQuery Foundation, MIT licence (see
+// THIRD-PARTY-NOTICES.md), thirdparty/jquery-2.1.4.js:3066-3378. Callbacks
+// fire synchronously and a throw abandons the rest of the list.
 function Callbacks(flags) {
   const options = {};
   flags.split(" ").forEach((flag) => {
