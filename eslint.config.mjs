@@ -141,7 +141,7 @@ export default defineConfig([
     },
   },
   {
-    // Node-side tests and their harness, not shipped, so not bound by Chrome 40.
+    // Node-side tests and their harness, not shipped, so not bound by the CEF limit.
     files: ["scripts/**/*.js", "test/**/*.js"],
     languageOptions: {
       ecmaVersion: "latest",
