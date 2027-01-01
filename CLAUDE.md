@@ -10,7 +10,7 @@ The entire mod is one shipped file — [build_map_list.js](ui/mods/com.pa.quitch
 
 **One file is a constraint, not an accident — don't split it.** Shared Systems for Galactic War delivers this mod into `gw_start` by fetching each script in `scene_mod_list.load_planet` as text and injecting it as an inline `<script>` (see below). Three properties of that loop rule out a second file: only sources matching its `load_pas` regex are injected at all, so a helper file would simply never arrive; the fetches are issued in parallel and each injects in its own completion callback, so **injection order is nondeterministic**; and each part lands in its own `<script>` element, so declarations do not hoist between them. Surviving all three needs a namespace object plus a "run once every part has registered" latch in every file — about 30 lines of scaffolding to buy nothing. `load_planet` alone would be fine, because `loadMods` loads in listed order and synchronously; `gw_start` is what forbids it.
 
-The checkout lives in the PA user data directory (`client_mods/Galactic-War-Multiplanetary-Systems`). The game install is a separate workspace folder with its own `CLAUDE.md` covering base-game layout, file shadowing and the Coherent UI engine — read that before looking anything up under `ui/main/`. Never edit anything there.
+The checkout lives in the PA user data directory (`client_mods/Galactic-War-Multiplanetary-Systems`). The game install is a separate workspace folder with its own `CLAUDE.md` covering base-game layout, file shadowing and the UI engine — read that before looking anything up under `ui/main/`. Never edit anything there.
 
 Two naming quirks, both deliberate, neither to be "fixed":
 
@@ -30,7 +30,7 @@ npm run verify          # lint:js + format:check + tests with an 80% line floor
 
 `.github/workflows/ci.yml` runs `npm run verify` on every push and pull request. It uploads no coverage, so SonarCloud shows none.
 
-Lint and Prettier are clean as of `ebdf10b`, so any error you see is yours. Note that the shipped file was written with `const` (`5b29b03`, "Implement use of const") and deliberately reverted to `var` in `af9475d` — Chrome 40's block scoping does not create the per-iteration binding ES2015 specifies, so a `const` in a loop head misbehaves. `es-x/no-block-scoped-variables` enforces this; don't "modernise" it back.
+Lint and Prettier are clean as of `ebdf10b`, so any error you see is yours. Note that the shipped file was written with `const` (`5b29b03`, "Implement use of const") and reverted to `var` in `af9475d`, because Chrome 40's block scoping misbehaved in a loop head. Chromium 150 has no such problem; only a top-level `let`, `const` or `class` is banned now (see below).
 
 ## Testing
 
@@ -38,13 +38,13 @@ Lint and Prettier are clean as of `ebdf10b`, so any error you see is yours. Note
 
 Check in game as well when a change touches how the tabs reach either dependency: enable the mod (plus at least one map pack), open skirmish system selection, and check the three tabs. For the Galactic War path you also need Shared Systems for Galactic War installed and a new war started.
 
-## The Chrome 40 constraint
+## The Chromium 150 constraint
 
-The game's Coherent UI runs Chromium 40. `var` only — **no `const`/`let`**, no arrow functions, no template literals, no `class`, no `Object.assign`/`Array.from`, no native `String.prototype.startsWith`/`endsWith`. `for…of`, `Promise`, `Set` and `Map` do work. `_` (lodash), `$`, `ko`, `model`, `api` and `loc` are globals, as is `cShareSystems` once the dependency has loaded.
+The game renders its UI with CEF (Chromium 150). Shipped code may use ES2026, the newest edition Chromium 150 runs in full, and nothing later. Every script in a scene shares one global scope with stock code and other mods, so a top-level `let`, `const` or `class` is banned: a name another script also declares is a SyntaxError, and the script that declares it second never runs. `_` (lodash), `$`, `ko`, `model`, `api` and `loc` are globals, as is `cShareSystems` once the dependency has loaded.
 
-[eslint.config.mjs](eslint.config.mjs) is the authoritative answer to "may I use X?" — `es-x/restrict-to-es5` bans everything post-ES5 and the whitelist block re-enables only what Chrome 40 actually shipped, each entry annotated with the Chrome version. Read the comments there before adding an exception. Note the existing code uses `_.startsWith`/`_.endsWith` rather than the native methods; that is required, because PA's own polyfill for those takes only one argument and silently drops the position argument.
+[eslint.config.mjs](eslint.config.mjs) is the authoritative answer to "may I use X?": es-x's rules ban what came after ES2026. es-x reports a prototype method only where it can tell the receiver's type, so a call on a function parameter passes. The existing code uses `_.startsWith`/`_.endsWith`, from when PA's one-argument polyfill replaced the missing built-ins on Chrome 40. Chromium 150 has the built-ins, so the polyfill no longer installs.
 
-The `eslint-plugin-lodash` `v3` rules apply to shipped code only, because `_` is a PA runtime global the Node tooling does not have. Every non-`prefer-*` rule is on. Of the `prefer-*` rules only `prefer-get`, `prefer-includes`, and `prefer-startswith` are kept, since there the lodash method stands in for a post-ES5 feature Chrome 40 lacks; the other fourteen are off as style preferences over ES5 equivalents. ESLint is held at **9.x**: `eslint-plugin-lodash` calls `context.getSourceCode`, which ESLint 10 removed. `eslint-plugin-es-x` is held at 9.x for the same reason (its 10.x needs ESLint >= 10.6).
+Write new code with native JS, not lodash. Replace an existing lodash call only when you change the code around it, and check the edge cases first: lodash methods accept `null` and `undefined`, and `_.forEach` stops when its callback returns `false`.
 
 ## Architecture
 
@@ -146,7 +146,7 @@ Fetching and parsing every `.pas` froze `gw_start` for about two seconds, only t
 
 ## Conventions
 
-- Two-space indent, camelCase, Prettier-formatted. `.prettierrc` pins `trailingComma: "es5"` because Prettier's default `"all"` emits trailing commas in call arguments, which is ES2017 syntax Chrome 40 cannot parse — a runtime requirement, not a style choice. `endOfLine: "auto"` is there because `.gitattributes`' `* text=auto` checks the tree out CRLF on Windows.
+- Two-space indent, camelCase, Prettier-formatted. `.prettierrc` keeps `trailingComma: "es5"`, which Chrome 40 needed; Prettier's default `"all"` would reformat every file. `endOfLine: "auto"` is there because `.gitattributes`' `* text=auto` checks the tree out CRLF on Windows.
 - `curly: ["error", "all"]` is the only rule layered on top of `js/recommended`.
 - No file shadowing — this mod adds only its own files under `ui/mods/`, and it should stay that way.
 - `develop` is the default and working branch; `main` carries releases, tagged `vX.Y.Z`.
