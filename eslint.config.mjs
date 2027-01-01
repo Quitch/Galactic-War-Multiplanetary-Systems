@@ -60,6 +60,9 @@ export default defineConfig([
       // also replaces the enclosing function's variable of that name. ESLint
       // parses them as strict, so it cannot see that.
       "es-x/no-block-scoped-functions": "error",
+      // es-x 9.x has no esnext rule for Iterator.prototype.chunks, includes, join
+      // and windows, which Chromium 150 lacks. This one reports them.
+      "es-x/no-nonstandard-iterator-prototype-properties": "error",
     },
   },
   {
