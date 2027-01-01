@@ -20,6 +20,9 @@
     ]
   },
   "priority": 100,
-  "dependencies": ["com.pa.conundrum.cShareSystems"],
+  "dependencies": [
+    "com.pa.conundrum.cShareSystems",
+    "com.pa.quitch.mod-changelogs"
+  ],
   "github": "https://github.com/Quitch/Galactic-War-Multiplanetary-Systems"
 }
